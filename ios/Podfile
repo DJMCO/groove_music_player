@@ -1,0 +1,64 @@
+# Uncomment this line to define a global platform for your project
+platform :ios, '13.0'
+
+# CocoaPods analytics sends network stats synchronously affecting flutter build latency.
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
+  unless File.exist?(generated_xcode_build_settings_path)
+    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+  end
+
+  File.foreach(generated_xcode_build_settings_path) do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_ios_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'
+    end
+  end
+  
+  # Fix SDWebImage compatibility issues
+  sandbox_root = installer.sandbox.root
+  
+  # Fix isHighDynamicRange issue - use SDImageCoderHelper method instead
+  metadata_file = File.join(sandbox_root, 'Pods', 'SDWebImage', 'SDWebImage', 'Core', 'UIImage+Metadata.m')
+  if File.exist?(metadata_file)
+    text = File.read(metadata_file)
+    # Replace the iOS 17+ block to use SDImageCoderHelper instead
+    new_contents = text.gsub(/#else\s+if \(@available\(iOS 17[^}]+\}\s+else \{[^}]+\}\s+#endif/, "#else\n    // Use SDImageCoderHelper method which works across all iOS versions\n    return [SDImageCoderHelper CGImageIsHDR:self.CGImage];\n#endif")
+    # If the above doesn't match, try a simpler replacement
+    if new_contents == text
+      new_contents = text.gsub(/if \(@available\(iOS 17, tvOS 17, watchOS 10, \*\)\) \{\s+return self\.isHighDynamicRange;\s+\} else \{\s+return \[SDImageCoderHelper CGImageIsHDR:self\.CGImage\];\s+\}/m, "// Use SDImageCoderHelper method which works across all iOS versions\n    return [SDImageCoderHelper CGImageIsHDR:self.CGImage];")
+    end
+    File.chmod(0644, metadata_file) # Make file writable
+    File.open(metadata_file, "w") { |file| file.puts new_contents }
+    puts "✅ Fixed SDWebImage isHighDynamicRange issue"
+  end
+end
